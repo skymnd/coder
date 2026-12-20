@@ -1,0 +1,6 @@
+.*
+!*.template
+!.gitignore
+!.gitea
+postgres/
+backups/

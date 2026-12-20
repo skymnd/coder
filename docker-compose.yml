@@ -1,0 +1,75 @@
+networks:
+  proxy:
+    external: true
+  internal:
+
+services:
+  coder:
+    image: ghcr.io/coder/coder:v2.39.7@sha256:f85a816ed6834bd4831252e8ba69977fbf95bc0316897c8656a4f2f383dd901e
+    container_name: coder
+    restart: always
+    environment:
+      CODER_HTTP_ADDRESS: 0.0.0.0:7080
+      CODER_ACCESS_URL: https://coder.${HOMELAB_DOMAIN}
+      CODER_WILDCARD_ACCESS_URL: "*.coder.${HOMELAB_DOMAIN}"
+      CODER_PG_CONNECTION_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}?sslmode=disable
+      # Traefik terminates TLS and sets the forwarded headers.
+      CODER_PROXY_TRUSTED_HEADERS: X-Forwarded-For
+      CODER_PROXY_TRUSTED_ORIGINS: 172.16.0.0/12
+      # Workspace apps are served from the wildcard hostname, so path-based
+      # apps are not needed.
+      CODER_DISABLE_PATH_APPS: "true"
+      # Builds run Terraform inside this container. Keep the concurrency low
+      # because the VM is shared with other services.
+      CODER_PROVISIONER_DAEMONS: "2"
+      CODER_TELEMETRY_ENABLE: "false"
+      CODER_PROMETHEUS_ENABLE: "true"
+      CODER_PROMETHEUS_ADDRESS: 0.0.0.0:2112
+      # Authentik OIDC. Leave the three OIDC_* values empty in .env to use only
+      # the built-in login. Access is limited by the application bindings in
+      # authentik/terraform.
+      CODER_OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      CODER_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      CODER_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      CODER_OIDC_SIGN_IN_TEXT: Sign in with Authentik
+      CODER_OIDC_SCOPES: openid,profile,email
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - proxy
+      - internal
+    volumes:
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    # Safety net so a runaway build cannot starve the other services on this VM.
+    mem_limit: 2g
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.coder-router.rule=Host(`coder.${HOMELAB_DOMAIN}`) || HostRegexp(`^[^.]+\\.coder\\.${HOMELAB_DOMAIN}$$`)"
+      - "traefik.http.routers.coder-router.entrypoints=websecure"
+      - "traefik.http.routers.coder-router.tls.certresolver=le"
+      - "traefik.http.routers.coder-router.tls.domains[0].main=coder.${HOMELAB_DOMAIN}"
+      - "traefik.http.routers.coder-router.tls.domains[0].sans=*.coder.${HOMELAB_DOMAIN}"
+      - "traefik.http.routers.coder-router.service=coder"
+      - "traefik.http.services.coder.loadbalancer.server.port=7080"
+
+  db:
+    image: docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    container_name: coder-db
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    networks:
+      - internal
+    volumes:
+      - ./postgres:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
