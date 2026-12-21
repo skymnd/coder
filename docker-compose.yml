@@ -5,7 +5,7 @@ networks:
 
 services:
   coder:
-    image: ghcr.io/coder/coder:v2.39.7@sha256:f85a816ed6834bd4831252e8ba69977fbf95bc0316897c8656a4f2f383dd901e
+    image: ghcr.io/coder/coder:v2.40.2@sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5
     container_name: coder
     restart: always
     environment:
